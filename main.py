@@ -3,7 +3,7 @@ import sys
 
 from PyQt5.QtWidgets import QApplication
 
-from views import MainView
+from views.login_view import LoginView
 from qasync import QEventLoop
 
 from utils.tcp_client import TCPClient
@@ -14,8 +14,8 @@ async def main(app: QApplication):
     app.aboutToQuit.connect(app_close_event.set)
 
     with TCPClient(("localhost", 5000)) as client:
-        view = MainView(client)
-        view.show()
+        login_view = LoginView(client)
+        login_view.show()
 
         await app_close_event.wait()
 

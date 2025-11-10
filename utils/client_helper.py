@@ -145,3 +145,13 @@ class ClientHelper:
         _raise_if_not_ok(response)
 
         return response.get("body")
+
+    async def get_match_history(self, limit: int | None = None) -> list[dict]:
+        request = {"command": "history", "body": {}}
+        if limit is not None:
+            request["body"]["limit"] = limit
+
+        response = await self._client.send_object(request)
+        _raise_if_not_ok(response)
+
+        return response.get("body", [])

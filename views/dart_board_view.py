@@ -30,6 +30,20 @@ from utils.client_helper import ClientHelper
 from utils.dart_score_calculator import DartScoreCalculator
 from utils.sync_await import sync_await
 
+# Attempt to import multimedia for background music
+try:
+    from PyQt5.QtMultimedia import QMediaPlayer, QMediaContent, QSoundEffect
+    from PyQt5.QtCore import QUrl
+    _HAS_QTMULTI = True
+    _HAS_QTSOUNDEFFECT = True
+except Exception:
+    QMediaPlayer = None
+    QMediaContent = None
+    QUrl = None
+    QSoundEffect = None
+    _HAS_QTMULTI = False
+    _HAS_QTSOUNDEFFECT = False
+
 # Game constants
 MAX_THROWS_PER_PLAYER = 3  # Số lượt ném tối đa cho mỗi người chơi
 
@@ -50,8 +64,10 @@ class DartBoardWidget(QWidget):
         self.throw_delay_active = False  # Flag để chặn ném trong 5s đầu
         self.setMinimumSize(400, 400)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        # Cyberpunk / Neon Dark board background (keeps drawing area visible)
         self.setStyleSheet(
-            "background-color: #f0f0f0; border: 2px solid #333; border-radius: 5px;"
+            "background: qlineargradient(spread:pad, x1:0, y1:0, x2:1, y2:1, stop:0 #05030a, stop:1 #00121a);"
+            "border: 2px solid #021826; border-radius: 8px;"
         )
 
         # Khởi tạo score calculator với segments mặc định
@@ -69,7 +85,7 @@ class DartBoardWidget(QWidget):
 
         # Animation cho quay bánh xe
         self.rotation_animation = QPropertyAnimation(self, b"rotation_angle")
-        self.rotation_animation.setDuration(3000)  # 3 giây
+        self.rotation_animation.setDuration(5000)  # 5 giây
         self.rotation_animation.setEasingCurve(QEasingCurve.OutQuint)
 
         # Trạng thái quay
@@ -86,6 +102,25 @@ class DartBoardWidget(QWidget):
         self.spin_animation.setEasingCurve(QEasingCurve.OutCubic)  # Chậm dần tự nhiên
         # Kết nối valueChanged để force update UI
         self.spin_animation.valueChanged.connect(lambda: self.update())
+
+        # Optional click sound effect (soft fallback if asset missing)
+        self._click_sound = None
+        try:
+            if _HAS_QTSOUNDEFFECT:
+                import os
+
+                click_path = os.path.abspath(
+                    os.path.join(os.path.dirname(__file__), "..", "assets", "click.wav")
+                ).replace("\\", "/")
+                # Create QSoundEffect and set source; file may not exist and that's OK
+                try:
+                    self._click_sound = QSoundEffect(self)
+                    self._click_sound.setSource(QUrl.fromLocalFile(click_path))
+                    self._click_sound.setVolume(0.8)
+                except Exception:
+                    self._click_sound = None
+        except Exception:
+            self._click_sound = None
 
     @pyqtProperty(float)
     def rotation_angle(self):
@@ -447,6 +482,12 @@ class DartBoardWidget(QWidget):
             # Kiểm tra xem có đang trong thời gian delay không
             if self.throw_delay_active:
                 return
+            # Play click sound (if available) to give tactile feedback
+            try:
+                if hasattr(self, "_click_sound") and self._click_sound:
+                    self._click_sound.play()
+            except Exception:
+                pass
             # Tính toán vị trí click
             center = QPointF(self.width() / 2, self.height() / 2)
             click_pos = QPointF(event.x(), event.y())
@@ -636,7 +677,23 @@ class DartBoardWidget(QWidget):
     def closeEvent(self, event):
         """Override closeEvent để dọn dẹp"""
         self.cleanup()
+        # Stop music if playing
+        try:
+            if hasattr(self, "_music_player") and self._music_player:
+                self._music_player.stop()
+        except Exception:
+            pass
         super().closeEvent(event)
+
+    def showEvent(self, event):
+        """Play background music when the view is shown (if available)."""
+        try:
+            if hasattr(self, "_music_player") and self._music_player:
+                # QMediaPlayer.play() may require the event loop to be running
+                self._music_player.play()
+        except Exception:
+            pass
+        super().showEvent(event)
 
 
 # --- Lớp giao diện chính của trò chơi ---
@@ -702,6 +759,68 @@ class DartBoardView(QWidget):
 
         # Bắt đầu lượt đầu tiên
         self.update_turn_status()
+
+        # Background music player (optional)
+        self._music_player = None
+        if _HAS_QTMULTI:
+            try:
+                # Parent the player to this view to ensure lifecycle
+                self._music_player = QMediaPlayer(self)
+                import os
+
+                music_path = os.path.abspath(
+                    os.path.join(os.path.dirname(__file__), "..", "assets", "game.mp3")
+                ).replace("\\", "/")
+                media = QMediaContent(QUrl.fromLocalFile(music_path))
+                self._music_player.setMedia(media)
+                self._music_player.setVolume(40)
+                # Debug signals to diagnose playback
+                try:
+                    self._music_player.mediaStatusChanged.connect(
+                        lambda status: print(f"[Music] mediaStatusChanged: {status}")
+                    )
+                except Exception:
+                    pass
+                try:
+                    self._music_player.stateChanged.connect(
+                        lambda state: print(f"[Music] stateChanged: {state}")
+                    )
+                except Exception:
+                    pass
+                try:
+                    if hasattr(self._music_player, "errorOccurred"):
+                        self._music_player.errorOccurred.connect(
+                            lambda err: print(f"[Music] errorOccurred: {err}, {self._music_player.errorString()}")
+                        )
+                    elif hasattr(self._music_player, "error"):
+                        self._music_player.error.connect(
+                            lambda err: print(f"[Music] error: {err}, {self._music_player.errorString()}")
+                        )
+                except Exception:
+                    pass
+            except Exception:
+                self._music_player = None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            if hasattr(self, "_music_player") and self._music_player:
+                print("[Music] scheduling play in 200ms")
+                QTimer.singleShot(200, lambda: (print("[Music] attempting play"), self._music_player.play()))
+        except Exception as e:
+            print(f"[Music] showEvent error: {e}")
+
+    def closeEvent(self, event):
+        try:
+            if hasattr(self, "_music_player") and self._music_player:
+                print("[Music] stopping playback")
+                try:
+                    self._music_player.stop()
+                except Exception:
+                    pass
+        except Exception as e:
+            print(f"[Music] closeEvent error: {e}")
+        super().closeEvent(event)
 
     def setup_ui(self):
         main_layout = QHBoxLayout()
@@ -1208,6 +1327,17 @@ class DartBoardView(QWidget):
     def end_game(self):
         # Đánh dấu game đã kết thúc
         self.game_ended = True
+
+        # Stop background music if playing
+        try:
+            if hasattr(self, "_music_player") and self._music_player:
+                print("[Music] end_game: stopping playback")
+                try:
+                    self._music_player.stop()
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
         # Dọn dẹp dart board trước khi đóng
         if hasattr(self, "dart_board"):
